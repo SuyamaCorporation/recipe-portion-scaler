@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>レシピ人数スケーラー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-gray-900 min-h-screen">
+<header class="bg-orange-700 text-white p-4">
+  <h1 class="text-xl font-bold">レシピ人数スケーラー</h1>
+  <p class="text-sm opacity-90">元人数→目標人数に材料を自動換算。CSV入出力対応・最近5レシピをローカル保存</p>
+</header>
+
+<main class="max-w-4xl mx-auto p-4 space-y-6">
+  <section class="bg-white rounded-lg shadow p-4" aria-labelledby="meta-h">
+    <h2 id="meta-h" class="text-lg font-bold mb-3">レシピ情報</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div class="sm:col-span-3">
+        <label for="title" class="block font-semibold mb-1">レシピ名</label>
+        <input id="title" type="text" value="カレーライス" class="w-full border rounded p-2" aria-label="レシピ名">
+      </div>
+      <div>
+        <label for="fromN" class="block font-semibold mb-1">元人数</label>
+        <input id="fromN" type="number" min="1" max="100" value="4" class="w-full border rounded p-2">
+      </div>
+      <div>
+        <label for="toN" class="block font-semibold mb-1">目標人数</label>
+        <input id="toN" type="number" min="1" max="100" value="6" class="w-full border rounded p-2">
+      </div>
+      <div>
+        <label for="recent" class="block font-semibold mb-1">最近5レシピ</label>
+        <select id="recent" class="w-full border rounded p-2" aria-label="最近のレシピ"><option value="">-- 選択 --</option></select>
+      </div>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4" aria-labelledby="ing-h">
+    <div class="flex justify-between items-center mb-3">
+      <h2 id="ing-h" class="text-lg font-bold">材料リスト</h2>
+      <button id="addRow" class="bg-orange-700 text-white px-3 py-1 rounded hover:bg-orange-800">＋行追加</button>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm" aria-label="材料入力テーブル">
+        <thead class="bg-orange-50">
+          <tr><th class="p-2 text-left">食材名</th><th class="p-2 text-right w-24">分量</th><th class="p-2 w-28">単位</th><th class="p-2 w-12"></th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="mt-4 flex gap-2 flex-wrap">
+      <button id="calc" class="bg-orange-700 text-white px-4 py-2 rounded hover:bg-orange-800">換算</button>
+      <button id="save" class="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700">保存</button>
+      <button id="expCsv" class="bg-emerald-700 text-white px-4 py-2 rounded hover:bg-emerald-800">CSVエクスポート</button>
+      <button id="reset" class="bg-red-50 text-red-700 px-4 py-2 rounded border border-red-200">初期化</button>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4" aria-labelledby="imp-h">
+    <h2 id="imp-h" class="text-lg font-bold mb-3">CSVインポート（貼付）</h2>
+    <p class="text-xs text-gray-500 mb-2">形式: 食材名,分量,単位（1行1材料・ヘッダ行任意）</p>
+    <textarea id="csvIn" rows="4" class="w-full border rounded p-2 font-mono text-sm" placeholder="玉ねぎ,2,個&#10;肉,300,g"></textarea>
+    <button id="impCsv" class="mt-2 bg-sky-700 text-white px-4 py-2 rounded hover:bg-sky-800">取込</button>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4" aria-labelledby="out-h" aria-live="polite">
+    <h2 id="out-h" class="text-lg font-bold mb-3">換算結果</h2>
+    <div id="ratioLabel" class="text-sm text-gray-600 mb-2">-</div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm" aria-label="換算結果テーブル">
+        <thead class="bg-orange-50">
+          <tr><th class="p-2 text-left">食材名</th><th class="p-2 text-right">元分量</th><th class="p-2 text-right">換算後</th><th class="p-2 text-left">単位</th></tr>
+        </thead>
+        <tbody id="outRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bg-white rounded-lg shadow p-4 text-sm" aria-labelledby="note-h">
+    <h2 id="note-h" class="font-bold mb-2">使い方・注記</h2>
+    <ul class="list-disc pl-5 space-y-1 text-gray-700">
+      <li>倍率 = 目標人数 / 元人数。各材料の分量に倍率を乗算</li>
+      <li>単位「個」は四捨五入、それ以外は小数1位まで表示</li>
+      <li>最近5レシピは localStorage（`recipe-portion-scaler-v1`）に自動保存</li>
+      <li>CSV: UTF-8・カンマ区切り・1行1材料</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+"use strict";
+const KEY = "recipe-portion-scaler-v1";
+const UNITS = ["g","ml","個","大さじ","小さじ","カップ"];
+
+function uid(){ return Math.random().toString(36).slice(2,9); }
+
+function addRow(name="", amount="", unit="g"){
+  const tb = document.getElementById("rows");
+  const id = uid();
+  const tr = document.createElement("tr");
+  tr.dataset.id = id;
+  tr.className = "border-t";
+  tr.innerHTML = `
+    <td class="p-2"><input type="text" class="w-full border rounded p-1 i-name" value="${escapeHtml(name)}" aria-label="食材名"></td>
+    <td class="p-2"><input type="number" step="0.1" min="0" class="w-full border rounded p-1 text-right i-amt" value="${amount}" aria-label="分量"></td>
+    <td class="p-2"><select class="w-full border rounded p-1 i-unit" aria-label="単位">${UNITS.map(u=>`<option value="${u}"${u===unit?" selected":""}>${u}</option>`).join("")}</select></td>
+    <td class="p-2 text-center"><button class="text-red-600 hover:text-red-800 del" aria-label="削除">✕</button></td>`;
+  tb.appendChild(tr);
+  tr.querySelector(".del").addEventListener("click", () => { tr.remove(); calc(); });
+  tr.querySelectorAll("input,select").forEach(el => el.addEventListener("input", calc));
+}
+
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
+
+function readRows(){
+  return [...document.querySelectorAll("#rows tr")].map(tr => ({
+    name: tr.querySelector(".i-name").value.trim(),
+    amount: parseFloat(tr.querySelector(".i-amt").value) || 0,
+    unit: tr.querySelector(".i-unit").value,
+  })).filter(r => r.name);
+}
+
+function calc(){
+  const from = parseFloat(document.getElementById("fromN").value) || 1;
+  const to = parseFloat(document.getElementById("toN").value) || 1;
+  const ratio = to / from;
+  document.getElementById("ratioLabel").textContent = `倍率: ×${ratio.toFixed(3)} （${from}人 → ${to}人）`;
+  const rows = readRows();
+  const tb = document.getElementById("outRows");
+  tb.innerHTML = "";
+  rows.forEach(r => {
+    const scaled = r.amount * ratio;
+    const disp = r.unit === "個" ? Math.round(scaled).toString() : scaled.toFixed(1);
+    const tr = document.createElement("tr");
+    tr.className = "border-t";
+    tr.innerHTML = `<td class="p-2">${escapeHtml(r.name)}</td><td class="p-2 text-right font-mono">${r.amount}</td><td class="p-2 text-right font-mono font-bold text-orange-700">${disp}</td><td class="p-2">${r.unit}</td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function snapshot(){
+  return {
+    title: document.getElementById("title").value.trim() || "無題",
+    fromN: parseFloat(document.getElementById("fromN").value) || 1,
+    toN: parseFloat(document.getElementById("toN").value) || 1,
+    rows: readRows(),
+    ts: Date.now(),
+  };
+}
+
+function loadStore(){
+  try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch(e){ return []; }
+}
+function saveStore(list){ localStorage.setItem(KEY, JSON.stringify(list)); }
+
+function refreshRecent(){
+  const sel = document.getElementById("recent");
+  const list = loadStore();
+  sel.innerHTML = '<option value="">-- 選択 --</option>' + list.map((r,i)=>`<option value="${i}">${escapeHtml(r.title)}</option>`).join("");
+}
+
+function applyRecipe(r){
+  document.getElementById("title").value = r.title;
+  document.getElementById("fromN").value = r.fromN;
+  document.getElementById("toN").value = r.toN;
+  document.getElementById("rows").innerHTML = "";
+  (r.rows||[]).forEach(x => addRow(x.name, x.amount, x.unit));
+  calc();
+}
+
+function toCsv(){
+  const r = snapshot();
+  const lines = ["食材名,分量,単位"];
+  r.rows.forEach(x => lines.push(`${csvCell(x.name)},${x.amount},${csvCell(x.unit)}`));
+  return lines.join("\n");
+}
+function csvCell(s){ s=String(s); return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; }
+
+function dlCsv(){
+  const csv = toCsv();
+  const blob = new Blob(["﻿"+csv], {type:"text/csv;charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (document.getElementById("title").value.trim() || "recipe") + ".csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function parseCsv(text){
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  const out = [];
+  for (const line of lines){
+    if (/^食材名/.test(line)) continue;
+    const cells = splitCsvLine(line);
+    if (cells.length >= 2){
+      out.push({ name: cells[0].trim(), amount: parseFloat(cells[1])||0, unit: (cells[2]||"g").trim() });
+    }
+  }
+  return out;
+}
+function splitCsvLine(line){
+  const out=[]; let cur=""; let inQ=false;
+  for (let i=0;i<line.length;i++){
+    const c=line[i];
+    if (inQ){
+      if (c==='"' && line[i+1]==='"'){ cur+='"'; i++; }
+      else if (c==='"'){ inQ=false; }
+      else cur+=c;
+    } else {
+      if (c===','){ out.push(cur); cur=""; }
+      else if (c==='"'){ inQ=true; }
+      else cur+=c;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+document.getElementById("addRow").addEventListener("click", () => { addRow(); });
+document.getElementById("calc").addEventListener("click", calc);
+document.getElementById("save").addEventListener("click", () => {
+  const list = loadStore();
+  const snap = snapshot();
+  const i = list.findIndex(x => x.title === snap.title);
+  if (i >= 0) list.splice(i,1);
+  list.unshift(snap);
+  saveStore(list.slice(0,5));
+  refreshRecent();
+  alert("保存しました（最近5件）");
+});
+document.getElementById("reset").addEventListener("click", () => {
+  if (!confirm("入力を初期化します。よろしいですか？")) return;
+  document.getElementById("rows").innerHTML = "";
+  document.getElementById("title").value = "";
+  document.getElementById("fromN").value = 4;
+  document.getElementById("toN").value = 4;
+  calc();
+});
+document.getElementById("expCsv").addEventListener("click", dlCsv);
+document.getElementById("impCsv").addEventListener("click", () => {
+  const items = parseCsv(document.getElementById("csvIn").value);
+  if (!items.length){ alert("有効な行が見つかりませんでした"); return; }
+  document.getElementById("rows").innerHTML = "";
+  items.forEach(x => addRow(x.name, x.amount, UNITS.includes(x.unit)?x.unit:"g"));
+  calc();
+});
+document.getElementById("recent").addEventListener("change", e => {
+  const i = e.target.value;
+  if (i === "") return;
+  const list = loadStore();
+  if (list[i]) applyRecipe(list[i]);
+});
+document.getElementById("fromN").addEventListener("input", calc);
+document.getElementById("toN").addEventListener("input", calc);
+
+// initial sample
+addRow("玉ねぎ", 2, "個");
+addRow("にんじん", 1, "個");
+addRow("豚肉", 300, "g");
+addRow("水", 800, "ml");
+addRow("カレールー", 1, "個");
+refreshRecent();
+calc();
+</script>
+</body>
+</html>
